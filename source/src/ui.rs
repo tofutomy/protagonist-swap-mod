@@ -22,7 +22,7 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, W
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen, CreateRoundRectRgn,
     CreateSolidBrush, DeleteDC, DeleteObject, EndPaint,
-    FillRect, GetTextExtentPoint32W, HDC, InvalidateRect, PAINTSTRUCT, PS_SOLID, RoundRect, SelectObject, SetBkMode,
+    FillRect, GetTextExtentPoint32W, HDC, InvalidateRect, PAINTSTRUCT, PS_SOLID, RoundRect, ScreenToClient, SelectObject, SetBkMode,
     SRCCOPY, SetPixelV, SetTextColor, SetWindowRgn, TextOutW, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -39,7 +39,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowThreadProcessId, HWND_TOPMOST, IsWindowVisible, LWA_ALPHA, MSG, MSLLHOOKSTRUCT,
     MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT, RegisterClassW, SW_HIDE, SWP_NOACTIVATE,
     SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowPos, SetWindowsHookExW, ShowWindow, TranslateMessage,
-    UnhookWindowsHookEx, WH_MOUSE_LL, WM_MOUSEWHEEL, WM_PAINT, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    UnhookWindowsHookEx, WH_MOUSE_LL, WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_PAINT, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
@@ -55,6 +55,8 @@ static PICK: AtomicUsize = AtomicUsize::new(0);
 static PICK_AT: AtomicUsize = AtomicUsize::new(0);
 static QUERY: Mutex<String> = Mutex::new(String::new());
 static WHEEL: AtomicI32 = AtomicI32::new(0);
+/// The "Next model" row a mouse click landed on this frame: 0 none, 1 + the lead's number.
+static CLICK_NEXT: AtomicUsize = AtomicUsize::new(0);
 /// Whether the menu was last driven with the pad: the key hints then name the pad's buttons.
 static PAD: AtomicBool = AtomicBool::new(false);
 
@@ -105,7 +107,7 @@ const PICK_ROWS: usize = 10;
 const PICK_TOP: i32 = HEAD_H + 12 + 36 + 4;
 const PICK_HEIGHT: i32 = PICK_TOP + PICK_ROWS as i32 * ROW_H + 4 + 44;
 /// The tallest the window gets (both cards open).
-const MOST_HEIGHT: i32 = 720;
+const MOST_HEIGHT: i32 = 820;
 
 const fn rgb(r: u8, g: u8, b: u8) -> u32 {
     r as u32 | (g as u32) << 8 | (b as u32) << 16
@@ -119,6 +121,7 @@ fn wide(s: &str) -> Vec<u16> {
 #[derive(Clone, Copy, PartialEq)]
 enum Item {
     Plays(usize),
+    Next(usize),
     Outfit(usize),
     Wardrobe(usize),
     Body(usize),
@@ -145,9 +148,9 @@ fn under(lead: usize) -> Vec<Item> {
     let key = settings::character(lead).key;
     if key == 0 {
         // Alpha 2.1: a lead as themselves can still fight like the other lead.
-        return vec![Item::Moves(lead)];
+        return vec![Item::Next(lead), Item::Moves(lead)];
     }
-    let mut list = vec![Item::Outfit(lead), Item::Wardrobe(lead)];
+    let mut list = vec![Item::Next(lead), Item::Outfit(lead), Item::Wardrobe(lead)];
     if settings::BODY_SWITCH && !settings::LEAD_KEYS.contains(&key) {
         list.push(Item::Body(lead));
     }
@@ -190,6 +193,15 @@ fn layout() -> (Vec<(Item, RECT)>, Vec<RECT>, i32) {
     (places, cards, y + FOOT_H)
 }
 
+/// The lead whose "Next model" row holds `(x, y)` in the menu window, if any.
+fn next_model_at(x: i32, y: i32) -> Option<usize> {
+    let (places, _, _) = layout();
+    places.iter().find_map(|(item, r)| match item {
+        Item::Next(lead) if r.left <= x && x < r.right && r.top <= y && y < r.bottom => Some(*lead),
+        _ => None,
+    })
+}
+
 /// The window's height now: the main screen's, or the picker's.
 fn height() -> i32 {
     if picking() { PICK_HEIGHT } else { layout().2.min(MOST_HEIGHT) }
@@ -229,6 +241,13 @@ fn plays_note(lead: usize) -> &'static str {
     }
 }
 
+/// The name the "Next model" row shows: the character after the one the lead plays as now (the
+/// first of the list again after the last).
+fn next_model_name(lead: usize) -> &'static str {
+    let roster = settings::roster(lead);
+    roster[(settings::character_index(lead) + 1) % roster.len()].name
+}
+
 /// How many outfits the menu offers for a lead's character (0: not known yet), the mod's own
 /// one (Vicki's base skin) among them.
 fn outfits(lead: usize) -> usize {
@@ -246,6 +265,7 @@ fn item_text(item: Item) -> (&'static str, String) {
             if lead == 0 { t("Lucia plays as", "Lucia 扮演") } else { t("Jason plays as", "Jason 扮演") },
             plays_text(lead).to_string(),
         ),
+        Item::Next(lead) => (t("Next model", "下一个模型"), format!("\u{2192} {}", next_model_name(lead))),
         Item::Outfit(lead) => {
             let (n, own) = (outfits(lead), crate::wears::looks(lead));
             let look = if n == 0 { settings::look(lead) } else { settings::look(lead).min(n - 1) };
@@ -300,6 +320,7 @@ fn item_help(item: Item) -> String {
                 format!("Who {} looks like, everywhere in the game", lead_name(lead))
             }
         }
+        Item::Next(_) => t("Switches to the next model in the list (click, Enter or Right)", "切换到列表里的下一个模型（点击、Enter 或右方向键）").into(),
         Item::Outfit(lead) => match outfits(lead) {
             0 if zh() => format!("{} 自带的一套服装", short_name(lead)),
             0 => format!("One of {}'s own outfits", short_name(lead)),
@@ -377,6 +398,14 @@ fn change(item: Item, step: i32) {
             let to = if at >= n { 0 } else { (at + step).rem_euclid(n) };
             settings::set_character(lead, to as usize);
             crate::log(&format!("menu: {} plays as {}", lead_name(lead), settings::character(lead).name));
+        }
+        Item::Next(lead) => {
+            // The next model in the list: every character of the roster in its order, round to
+            // the first again after the last.
+            let n = settings::roster(lead).len() as i32;
+            let to = (settings::character_index(lead) as i32 + step).rem_euclid(n) as usize;
+            settings::set_character(lead, to);
+            crate::log(&format!("menu: {} next model {}", lead_name(lead), settings::character(lead).name));
         }
         Item::Outfit(lead) => {
             // The character's own number of looks once it is known, else as far as is looked.
@@ -868,13 +897,27 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
-/// While the picker is open the mouse wheel moves in its list, and the game does not get it
-/// (it would change the weapon). Placed only for as long as the picker is open.
+/// While the menu is open the mouse wheel (in the picker) and a click on a "Next model" row are
+/// the menu's, and the game does not get them (it would change the weapon or fire it). Placed
+/// only for as long as the menu is open.
 unsafe extern "system" fn mouse_seen(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code >= 0 && wparam as u32 == WM_MOUSEWHEEL && picking() && foreground_is_ours() {
-        let info = unsafe { &*(lparam as *const MSLLHOOKSTRUCT) };
-        WHEEL.fetch_add(i32::from((info.mouseData >> 16) as i16), Relaxed);
-        return 1;
+    if code >= 0 && foreground_is_ours() {
+        let msg = wparam as u32;
+        if msg == WM_MOUSEWHEEL && picking() {
+            let info = unsafe { &*(lparam as *const MSLLHOOKSTRUCT) };
+            WHEEL.fetch_add(i32::from((info.mouseData >> 16) as i16), Relaxed);
+            return 1;
+        }
+        if msg == WM_LBUTTONDOWN && OPEN.load(Relaxed) && !picking() && !capturing() {
+            let info = unsafe { &*(lparam as *const MSLLHOOKSTRUCT) };
+            let hwnd = OVERLAY.load(Relaxed) as HWND;
+            let mut pt = info.pt;
+            unsafe { ScreenToClient(hwnd, &mut pt) };
+            if let Some(lead) = next_model_at(pt.x, pt.y) {
+                CLICK_NEXT.store(lead + 1, Relaxed);
+                return 1;
+            }
+        }
     }
     unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
 }
@@ -1073,6 +1116,7 @@ pub fn run() {
             let open = !OPEN.load(Relaxed);
             OPEN.store(open, Relaxed);
             PICK.store(0, Relaxed);
+            CLICK_NEXT.store(0, Relaxed);
             dirty = true;
         } else if picking() {
             // The picker: letters and digits go into the search, the arrows and the wheel move
@@ -1151,6 +1195,16 @@ pub fn run() {
                 dirty = true;
             }
         } else if OPEN.load(Relaxed) {
+            // A click on a "Next model" row (the mouse hook saw it): the next model of that lead.
+            if let click = CLICK_NEXT.swap(0, Relaxed) {
+                if click != 0 {
+                    let lead = click - 1;
+                    if lead < settings::LEADS {
+                        change(Item::Next(lead), 1);
+                        dirty = true;
+                    }
+                }
+            }
             let list = items();
             let row = ROW.load(Relaxed).min(list.len() - 1);
             let item = list[row];
@@ -1179,10 +1233,11 @@ pub fn run() {
                 dirty = true;
             }
         }
-        // The wheel is ours only while the picker is open.
-        if picking() && wheel_hook.is_null() {
+        // The wheel (in the picker) and the "Next model" button's clicks are ours only while the
+        // menu is open.
+        if OPEN.load(Relaxed) && wheel_hook.is_null() {
             wheel_hook = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_seen), GetModuleHandleW(std::ptr::null()), 0) };
-        } else if !picking() && !wheel_hook.is_null() {
+        } else if !OPEN.load(Relaxed) && !wheel_hook.is_null() {
             unsafe { UnhookWindowsHookEx(wheel_hook) };
             wheel_hook = std::ptr::null_mut();
         }

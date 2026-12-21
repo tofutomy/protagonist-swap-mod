@@ -17,8 +17,9 @@ static REAL_RAW: AtomicUsize = AtomicUsize::new(0);
 /// The keys the menu uses; hidden from the game while it is open. While its picker is open a
 /// name is typed into its search, so every key is the menu's then (or typing "w" would walk).
 fn menu_key(vk: i32) -> bool {
-    // Arrows, Enter, and the menu key (F5 unless the settings say otherwise).
-    crate::ui::picking() || crate::ui::capturing() || matches!(vk, 0x25..=0x28 | 0x0D) || vk == i32::from(crate::settings::menu_key())
+    // Arrows, Enter, the menu key (F5 unless the settings say otherwise), and the left mouse
+    // button (the menu's "Next model" button is clicked with it).
+    crate::ui::picking() || crate::ui::capturing() || matches!(vk, 0x25..=0x28 | 0x0D) || (crate::ui::is_open() && vk == 0x01) || vk == i32::from(crate::settings::menu_key())
 }
 
 unsafe extern "system" fn async_key_state(vk: i32) -> i16 {
@@ -204,6 +205,16 @@ unsafe extern "system" fn raw_input_data(input: *mut c_void, command: u32, data:
             if menu_key(i32::from(unsafe { std::ptr::read_unaligned(vkey) })) {
                 unsafe { std::ptr::write_unaligned(vkey, 0xFF) };
                 unsafe { std::ptr::write_unaligned(data.add(24) as *mut u16, 0) };
+            }
+        }
+        if kind == 2 {
+            // Mouse (RAWMOUSE: usFlags u16 at 24, usButtonFlags u16 at 28): the left button is
+            // the menu's while it is open (a "Next model" click must not fire the game's weapon).
+            let flags = unsafe { data.add(24 + 4) as *mut u16 };
+            let f = unsafe { std::ptr::read_unaligned(flags) };
+            let keep = f & !0x0003; // RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_LEFT_BUTTON_UP
+            if keep != f {
+                unsafe { std::ptr::write_unaligned(flags, keep) };
             }
         }
     }

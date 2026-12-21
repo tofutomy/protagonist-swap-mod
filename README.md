@@ -5,6 +5,7 @@
 > - **PR #36 fixes** (by Infinitybad, still unmerged upstream): the game's wardrobe, barber and shop outfits are re-based onto the character's body instead of being dropped by the two-thirds body guard (safehouse wardrobe changes, story and pre-load outfits, mission overlays, shared-body characters such as Andrea), plus Andy's picker group.
 > - **Two Vicki entries in the picker**, both under the main cast: **Vicki** (as the game has her, with her tattoos) and **Vicki (no tattoos)** (id `vicki_notat`): her two tattoo components (`9349b1d7`, `56c8472f`) are left out of her look and of the outfits the game composes for her, while the wardrobe, shops, barber and hair keep working.
 > - **Menu language: English / 中文** — a **Language** row on the F5 main screen (`language = en|zh` in `protagonist-swap.ini`).
+> - **Next model button**: each lead's card has a **Next model** row — click it (or press Enter / Right) to switch to the next model in the list, round to the first again after the last.
 >
 > The prebuilt DLLs in `for-CNF`, `for-Darner` and `for-VODKA` are built from this branch.
 
