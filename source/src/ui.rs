@@ -126,6 +126,17 @@ enum Item {
     Places,
     Mod,
     MenuKey,
+    Language,
+}
+
+/// The menu's language: Chinese when the file or the Language row says so.
+fn zh() -> bool {
+    settings::language() == 1
+}
+
+/// One text in the menu's language.
+fn t(en: &'static str, cn: &'static str) -> &'static str {
+    if zh() { cn } else { en }
 }
 
 /// The items under a lead's "plays as": none while the lead is themselves; the body switch only
@@ -150,7 +161,7 @@ fn items() -> Vec<Item> {
         list.push(Item::Plays(lead));
         list.extend(under(lead));
     }
-    list.extend([Item::Places, Item::Mod, Item::MenuKey]);
+    list.extend([Item::Places, Item::Mod, Item::MenuKey, Item::Language]);
     list
 }
 
@@ -175,7 +186,7 @@ fn layout() -> (Vec<(Item, RECT)>, Vec<RECT>, i32) {
         rows.extend(under(lead).into_iter().map(|it| (it, ROW_H)));
         card(rows, &mut y);
     }
-    card(vec![(Item::Places, ROW_H), (Item::Mod, ROW_H), (Item::MenuKey, ROW_H)], &mut y);
+    card(vec![(Item::Places, ROW_H), (Item::Mod, ROW_H), (Item::MenuKey, ROW_H), (Item::Language, ROW_H)], &mut y);
     (places, cards, y + FOOT_H)
 }
 
@@ -197,7 +208,11 @@ fn short_name(lead: usize) -> String {
 /// The name a card shows: the character's, or "Herself" / "Himself".
 fn plays_text(lead: usize) -> &'static str {
     let c = settings::character(lead);
-    if c.key == 0 { ["Herself", "Himself"][lead] } else { c.name }
+    if c.key == 0 {
+        if lead == 0 { t("Herself", "她自己") } else { t("Himself", "他自己") }
+    } else {
+        c.name
+    }
 }
 
 /// What is to be said of the character a lead plays as, if anything: that it cannot be worn, or
@@ -207,9 +222,9 @@ fn plays_note(lead: usize) -> &'static str {
         return "";
     }
     match crate::wears::status(lead) {
-        crate::wears::NO_LOOKS => "Can't be worn: has no outfits",
-        crate::wears::NOT_FOUND => "Not in this game",
-        _ if settings::other_kind(lead, settings::character_index(lead)) => "Experimental",
+        crate::wears::NO_LOOKS => t("Can't be worn: has no outfits", "无法换上：没有自带服装"),
+        crate::wears::NOT_FOUND => t("Not in this game", "本游戏里没有这个角色"),
+        _ if settings::other_kind(lead, settings::character_index(lead)) => t("Experimental", "实验性"),
         _ => "",
     }
 }
@@ -225,76 +240,130 @@ fn outfits(lead: usize) -> usize {
 
 /// An item's name and what it is set to.
 fn item_text(item: Item) -> (&'static str, String) {
-    let on_off = |on: bool| if on { "On".to_string() } else { "Off".to_string() };
+    let on_off = |on: bool| if on { t("On", "开").to_string() } else { t("Off", "关").to_string() };
     match item {
-        Item::Plays(lead) => (["Lucia plays as", "Jason plays as"][lead], plays_text(lead).to_string()),
+        Item::Plays(lead) => (
+            if lead == 0 { t("Lucia plays as", "Lucia 扮演") } else { t("Jason plays as", "Jason 扮演") },
+            plays_text(lead).to_string(),
+        ),
         Item::Outfit(lead) => {
             let (n, own) = (outfits(lead), crate::wears::looks(lead));
             let look = if n == 0 { settings::look(lead) } else { settings::look(lead).min(n - 1) };
-            ("Outfit", if n == 0 { look.to_string() } else if look >= own { "Base skin".into() } else { format!("{look} of {}", n - 1) })
+            (
+                t("Outfit", "服装"),
+                if n == 0 {
+                    look.to_string()
+                } else if look >= own {
+                    t("Base skin", "基础皮肤").into()
+                } else if zh() {
+                    format!("{look} / {}", n - 1)
+                } else {
+                    format!("{look} of {}", n - 1)
+                },
+            )
         }
-        Item::Wardrobe(lead) => ("Wardrobe", on_off(settings::wardrobe(lead) != Wardrobe::Off)),
-        Item::Body(lead) => ("Body", if settings::body_theirs(lead) { "Theirs".into() } else { format!("{}'s own", lead_name(lead)) }),
+        Item::Wardrobe(lead) => (t("Wardrobe", "衣柜"), on_off(settings::wardrobe(lead) != Wardrobe::Off)),
+        Item::Body(lead) => (
+            t("Body", "身体"),
+            if settings::body_theirs(lead) {
+                t("Theirs", "角色自己的").into()
+            } else if zh() {
+                format!("{} 自己的", lead_name(lead))
+            } else {
+                format!("{}'s own", lead_name(lead))
+            },
+        ),
         Item::Moves(lead) => (
-            "Moves",
+            t("Moves", "格斗"),
             match settings::moves(lead) {
+                1 if zh() => format!("{} 的", lead_name(1 - lead)),
                 1 => format!("{}'s", lead_name(1 - lead)),
-                2 => "Theirs".into(),
+                2 => t("Theirs", "角色自己的").into(),
+                _ if zh() => format!("{} 的", lead_name(lead)),
                 _ => format!("{}'s", lead_name(lead)),
             },
         ),
-        Item::Places => ("Swap places", on_off(settings::swap_places())),
-        Item::Mod => ("Mod", on_off(!settings::restore())),
-        Item::MenuKey => ("Menu key", if CAPTURE.load(Relaxed) { "Press a key...".into() } else { settings::menu_key_name() }),
+        Item::Places => (t("Swap places", "互换身份"), on_off(settings::swap_places())),
+        Item::Mod => (t("Mod", "模组"), on_off(!settings::restore())),
+        Item::MenuKey => (t("Menu key", "菜单键"), if CAPTURE.load(Relaxed) { t("Press a key...", "请按键…").into() } else { settings::menu_key_name() }),
+        Item::Language => (t("Language", "语言"), if zh() { "中文".into() } else { "English".into() }),
     }
 }
 
 /// The one line under the cards: what the item chosen is, or does as it is set now.
 fn item_help(item: Item) -> String {
     match item {
-        Item::Plays(lead) => format!("Who {} looks like, everywhere in the game", lead_name(lead)),
+        Item::Plays(lead) => {
+            if zh() {
+                format!("{} 在游戏里全程以谁的外貌出现", lead_name(lead))
+            } else {
+                format!("Who {} looks like, everywhere in the game", lead_name(lead))
+            }
+        }
         Item::Outfit(lead) => match outfits(lead) {
+            0 if zh() => format!("{} 自带的一套服装", short_name(lead)),
             0 => format!("One of {}'s own outfits", short_name(lead)),
+            n if zh() => format!("{} 自带的 {n} 套服装之一", short_name(lead)),
             n => format!("One of {}'s own {n} outfits", short_name(lead)),
         },
         Item::Wardrobe(lead) => {
             if settings::wardrobe(lead) == Wardrobe::Off {
-                format!("{} stays in the outfit above", short_name(lead))
+                if zh() {
+                    format!("{} 保持上面选的那套服装", short_name(lead))
+                } else {
+                    format!("{} stays in the outfit above", short_name(lead))
+                }
+            } else if zh() {
+                format!("游戏里的衣柜、理发店和商店会穿在 {} 身上", short_name(lead))
             } else {
                 format!("Clothes from the game's wardrobe and shops go on {}", short_name(lead))
             }
         }
         Item::Body(lead) => {
             if settings::body_theirs(lead) {
-                format!("{}'s own body, as {}; load a save to switch body", short_name(lead), lead_name(lead))
+                if zh() {
+                    format!("用 {} 自己的身体、作为 {}；读档后切换生效", short_name(lead), lead_name(lead))
+                } else {
+                    format!("{}'s own body, as {}; load a save to switch body", short_name(lead), lead_name(lead))
+                }
+            } else if zh() {
+                format!("{} 的外貌套在 {} 自己的骨架上", short_name(lead), lead_name(lead))
             } else {
                 format!("{}'s look on {}'s own skeleton", short_name(lead), lead_name(lead))
             }
         }
         Item::Moves(lead) => match settings::moves(lead) {
+            1 if zh() => format!("按 {} 的方式格斗；读档后生效", lead_name(1 - lead)),
             1 => format!("Fights like {}; after a load", lead_name(1 - lead)),
+            2 if zh() => format!("按 {} 在游戏里的格斗方式；读档后生效", short_name(lead)),
             2 => format!("Fights as {} does in the game; after a load", short_name(lead)),
+            _ if zh() => format!("按 {} 的方式格斗；读档后生效", lead_name(lead)),
             _ => format!("Fights like {}; after a load", lead_name(lead)),
         },
         Item::Places => {
             if settings::swap_places() {
-                "The game's own one appears as Lucia or Jason, so nobody is doubled".into()
+                t(
+                    "The game's own one appears as Lucia or Jason, so nobody is doubled",
+                    "游戏里原本的那个会显示成 Lucia 或 Jason，不会出现两个同一个人",
+                )
+                .into()
             } else {
-                "The game's own one stays as they are".into()
+                t("The game's own one stays as they are", "游戏里原本的那个保持原样").into()
             }
         }
-        Item::Mod => if settings::restore() { "Lucia and Jason are as the game has them" } else { "On" }.into(),
+        Item::Mod => if settings::restore() { t("Lucia and Jason are as the game has them", "Lucia 和 Jason 保持游戏原样") } else { t("On", "开") }.into(),
         Item::MenuKey => {
             if CAPTURE.load(Relaxed) {
                 if PAD.load(Relaxed) {
-                    "Press the new key on the keyboard (B: keep the old one)".into()
+                    t("Press the new key on the keyboard (B: keep the old one)", "请在键盘上按新的按键（B：保留原来的）").into()
                 } else {
-                    "Press the new key for this menu (Escape: keep the old one)".into()
+                    t("Press the new key for this menu (Escape: keep the old one)", "请按这个菜单的新按键（Escape：保留原来的）").into()
                 }
             } else {
-                "The key that opens this menu; Enter to change it".into()
+                t("The key that opens this menu; Enter to change it", "打开这个菜单的按键；按 Enter 更换").into()
             }
         }
+        Item::Language => t("The menu's language; Left/Right or Enter to change it", "菜单语言；左右键或 Enter 切换").into(),
     }
 }
 
@@ -347,6 +416,11 @@ fn change(item: Item, step: i32) {
             CAPTURE.store(true, Relaxed);
             crate::log("menu: waiting for a new menu key");
         }
+        Item::Language => {
+            let next = 1 - settings::language().min(1);
+            settings::set_language(next);
+            crate::log(&format!("menu: language {}", if next == 1 { "zh" } else { "en" }));
+        }
     }
 }
 
@@ -360,10 +434,16 @@ enum Line {
 fn group_name(lead: usize, group: Group) -> &'static str {
     match group {
         Group::Own => "",
-        Group::Main => "Main cast",
-        Group::Same => ["Women", "Men"][lead],
-        Group::Unknown => "Others",
-        Group::Other => ["Men, experimental on Lucia", "Women, experimental on Jason"][lead],
+        Group::Main => t("Main cast", "主要角色"),
+        Group::Same => if lead == 0 { t("Women", "女性") } else { t("Men", "男性") },
+        Group::Unknown => t("Others", "其他"),
+        Group::Other => {
+            if lead == 0 {
+                t("Men, experimental on Lucia", "男性（套在 Lucia 身上，实验性）")
+            } else {
+                t("Women, experimental on Jason", "女性（套在 Jason 身上，实验性）")
+            }
+        }
     }
 }
 
@@ -393,7 +473,7 @@ fn lines(lead: usize, typed: &str) -> Vec<Line> {
         out.push(Line::Entry(0));
         let recent: Vec<usize> = settings::recent(lead);
         if !recent.is_empty() {
-            out.push(Line::Head("Recent"));
+            out.push(Line::Head(t("Recent", "最近")));
             out.extend(recent.into_iter().map(Line::Entry));
         }
     } else if found.contains(&0) {
@@ -581,15 +661,18 @@ unsafe fn paint(hwnd: HWND) {
         // the size of the letters in pixels.
         unsafe { CreateFontW(-size, 0, 0, 0, weight, 0, 0, 0, 0, 0, 0, 5, 0, face.as_ptr()) }
     };
+    // Chinese needs a face with its glyphs (Microsoft YaHei UI is on every Windows 10 and 11).
+    let face = if zh() { "Microsoft YaHei UI" } else { "Segoe UI" };
+    let name_face = if zh() { "Microsoft YaHei UI" } else { "Bahnschrift SemiCondensed" };
     let d = Draw {
         dc,
-        name: font("Bahnschrift SemiCondensed", 23, 600),
-        normal: font("Segoe UI", 14, 400),
-        note: font("Segoe UI", 13, 400),
-        small: font("Segoe UI", 12, 400),
-        key: font("Segoe UI", 11, 400),
+        name: font(name_face, 23, 600),
+        normal: font(face, 14, 400),
+        note: font(face, 13, 400),
+        small: font(face, 12, 400),
+        key: font(face, 11, 400),
     };
-    let title = font("Segoe UI", 14, 600);
+    let title = font(face, 14, 600);
     unsafe { SetBkMode(dc, TRANSPARENT as i32) };
     let pad = PAD.load(Relaxed);
     let h = height();
@@ -605,8 +688,8 @@ unsafe fn paint(hwnd: HWND) {
         let all = lines(lead, &typed);
         let list = entries(&all);
         let at = PICK_AT.load(Relaxed).min(list.len().saturating_sub(1));
-        d.text(head, At::Left, ["Lucia plays as", "Jason plays as"][lead], TEXT, title);
-        d.hint_right(WIDTH - EDGE, 14, &[if pad { "B" } else { "Esc" }], "Back");
+        d.text(head, At::Left, if lead == 0 { t("Lucia plays as", "Lucia 扮演") } else { t("Jason plays as", "Jason 扮演") }, TEXT, title);
+        d.hint_right(WIDTH - EDGE, 14, &[if pad { "B" } else { "Esc" }], t("Back", "返回"));
         // The search: what is typed and the accent's caret, or the one word that says what it is.
         let search = RECT { left: 12, top: HEAD_H + 12, right: WIDTH - 12, bottom: HEAD_H + 48 };
         d.round(search, 8, RAISED, Some(HAIR));
@@ -614,10 +697,16 @@ unsafe fn paint(hwnd: HWND) {
         let caret = inner.left + if typed.is_empty() { 0 } else { d.text(inner, At::Left, &typed, TEXT, d.normal) + 1 };
         d.fill(RECT { left: caret, top: search.top + 10, right: caret + 1, bottom: search.bottom - 10 }, ACCENT);
         if typed.is_empty() {
-            d.text(RECT { left: caret + 4, ..inner }, At::Left, "Search", MUTED, d.normal);
+            d.text(RECT { left: caret + 4, ..inner }, At::Left, t("Search", "搜索"), MUTED, d.normal);
         }
         let total = roster.len() - 1;
-        let count = if typed.is_empty() { total.to_string() } else { format!("{} of {total}", list.len()) };
+        let count = if typed.is_empty() {
+            total.to_string()
+        } else if zh() {
+            format!("{} / {total}", list.len())
+        } else {
+            format!("{} of {total}", list.len())
+        };
         d.text(inner, At::Right, &count, MUTED, d.small);
         let here = list.get(at).map_or(0, |e| e.0);
         let first = here.saturating_sub(PICK_ROWS / 2).min(all.len().saturating_sub(PICK_ROWS));
@@ -635,12 +724,16 @@ unsafe fn paint(hwnd: HWND) {
                     if is_here {
                         d.chosen(r);
                     }
-                    let name = if *i == 0 { ["Herself", "Himself"][lead] } else { roster[*i].name };
+                    let name = if *i == 0 {
+                        if lead == 0 { t("Herself", "她自己") } else { t("Himself", "他自己") }
+                    } else {
+                        roster[*i].name
+                    };
                     d.text(inner, At::Left, name, if is_here { TEXT } else { SECOND }, d.normal);
                     let meta = if *i == settings::character_index(lead) {
-                        "Playing now"
+                        t("Playing now", "正在使用")
                     } else if settings::other_kind(lead, *i) && settings::group(lead, *i) != Group::Other {
-                        "Experimental"
+                        t("Experimental", "实验性")
                     } else {
                         ""
                     };
@@ -649,7 +742,7 @@ unsafe fn paint(hwnd: HWND) {
             }
         }
         if list.is_empty() {
-            d.text(RECT { left: 24, top: PICK_TOP, right: WIDTH, bottom: PICK_TOP + ROW_H }, At::Left, "Nobody by that name", SECOND, d.normal);
+            d.text(RECT { left: 24, top: PICK_TOP, right: WIDTH, bottom: PICK_TOP + ROW_H }, At::Left, t("Nobody by that name", "没有找到这个名字"), SECOND, d.normal);
         }
         // Where in the list this is: a thin track with the part shown marked on it.
         if all.len() > PICK_ROWS {
@@ -663,21 +756,21 @@ unsafe fn paint(hwnd: HWND) {
         let y = PICK_HEIGHT - 36;
         let mut x = EDGE;
         if pad {
-            x = d.hint(x, y, &["D-pad"], "Move");
-            x = d.hint(x, y, &["X", "Y"], "Group");
-            d.hint(x, y, &["A"], "Choose");
+            x = d.hint(x, y, &["D-pad"], t("Move", "移动"));
+            x = d.hint(x, y, &["X", "Y"], t("Group", "分组"));
+            d.hint(x, y, &["A"], t("Choose", "选择"));
         } else {
-            x = d.hint(x, y, &["A\u{2013}Z"], "Search");
-            x = d.hint(x, y, &["\u{2191}", "\u{2193}"], "Move");
-            d.hint(x, y, &["Enter"], "Choose");
+            x = d.hint(x, y, &["A\u{2013}Z"], t("Search", "搜索"));
+            x = d.hint(x, y, &["\u{2191}", "\u{2193}"], t("Move", "移动"));
+            d.hint(x, y, &["Enter"], t("Choose", "选择"));
         }
     } else {
         let (places, cards, _) = layout();
         d.text(head, At::Left, "Protagonist Swap", TEXT, title);
         if pad {
-            d.hint_right(WIDTH - EDGE, 14, &["RB", "\u{2192}"], "Close");
+            d.hint_right(WIDTH - EDGE, 14, &["RB", "\u{2192}"], t("Close", "关闭"));
         } else {
-            d.hint_right(WIDTH - EDGE, 14, &[settings::menu_key_name().as_str()], "Close");
+            d.hint_right(WIDTH - EDGE, 14, &[settings::menu_key_name().as_str()], t("Close", "关闭"));
         }
         for card in &cards {
             d.round(*card, 8, CARD, None);
@@ -701,7 +794,7 @@ unsafe fn paint(hwnd: HWND) {
                     if !note.is_empty() {
                         d.text(side, At::Right, note, CAUTION, d.small);
                     } else if here {
-                        d.hint_right(side.right, side.top, &[if pad { "A" } else { "Enter" }], "All characters");
+                        d.hint_right(side.right, side.top, &[if pad { "A" } else { "Enter" }], t("All characters", "全部角色"));
                     }
                 }
                 _ => d.row(*r, name, &value, here),
@@ -709,16 +802,29 @@ unsafe fn paint(hwnd: HWND) {
         }
         let top = places.last().map_or(HEAD_H, |p| p.1.bottom) + 4 + 8;
         // The narrower menu (400 wide, 2026-12-18) wraps a long help line onto a second line.
+        // Chinese has no spaces: those lines are wrapped between characters by width.
         let help = item_help(places[at].0);
         let (mut first, mut second) = (String::new(), String::new());
-        for word in help.split(' ') {
-            let line = if second.is_empty() && first.is_empty() { word.to_string() } else { format!("{first} {word}") };
-            if second.is_empty() && d.size(&line, d.note).0 <= WIDTH - 2 * EDGE {
-                first = line;
-            } else if second.is_empty() {
-                second = word.to_string();
-            } else {
-                second = format!("{second} {word}");
+        if help.contains(' ') {
+            for word in help.split(' ') {
+                let line = if second.is_empty() && first.is_empty() { word.to_string() } else { format!("{first} {word}") };
+                if second.is_empty() && d.size(&line, d.note).0 <= WIDTH - 2 * EDGE {
+                    first = line;
+                } else if second.is_empty() {
+                    second = word.to_string();
+                } else {
+                    second = format!("{second} {word}");
+                }
+            }
+        } else {
+            for ch in help.chars() {
+                let mut trial = first.clone();
+                trial.push(ch);
+                if second.is_empty() && d.size(&trial, d.note).0 <= WIDTH - 2 * EDGE {
+                    first = trial;
+                } else {
+                    second.push(ch);
+                }
             }
         }
         d.text(RECT { left: EDGE, top, right: WIDTH - EDGE, bottom: top + 20 }, At::Left, &first, SECOND, d.note);
@@ -728,17 +834,17 @@ unsafe fn paint(hwnd: HWND) {
         }
         let y = top + 32 + wrapped;
         let mut x = EDGE;
-        x = d.hint(x, y, &if pad { vec!["D-pad"] } else { vec!["\u{2191}", "\u{2193}"] }, "Move");
+        x = d.hint(x, y, &if pad { vec!["D-pad"] } else { vec!["\u{2191}", "\u{2193}"] }, t("Move", "移动"));
         match places[at].0 {
             Item::Plays(_) if pad => {
-                d.hint(x, y, &["\u{2190}", "\u{2192}"], "Main cast");
+                d.hint(x, y, &["\u{2190}", "\u{2192}"], t("Main cast", "主要角色"));
             }
             Item::Plays(_) => {
-                x = d.hint(x, y, &["\u{2190}", "\u{2192}"], "Main cast");
-                d.hint(x, y, &["Enter"], "All characters");
+                x = d.hint(x, y, &["\u{2190}", "\u{2192}"], t("Main cast", "主要角色"));
+                d.hint(x, y, &["Enter"], t("All characters", "全部角色"));
             }
             _ => {
-                d.hint(x, y, &["\u{2190}", "\u{2192}"], "Change");
+                d.hint(x, y, &["\u{2190}", "\u{2192}"], t("Change", "更改"));
             }
         }
     }

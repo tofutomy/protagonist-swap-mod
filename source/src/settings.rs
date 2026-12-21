@@ -35,8 +35,13 @@ pub const LEADS: usize = 2;
 /// then the other kind. The other kind is experimental: a man's look on Lucia's own skeleton has
 /// stretched hands (the user, 2026-12-07); women on Lucia and men on Jason looked right. One
 /// that cannot be worn is said so in the menu.
-const TESTED: [&[&str]; LEADS] = [&["vicki", "mandy", "baelux", "roxy"], &["cal", "boobie", "drequan", "raul", "brian"]];
-const OWN_KIND: [u8; LEADS] = [b'f', b'm'];
+const TESTED: [&[&str]; LEADS] = [&["vicki", "vicki_notat", "mandy", "baelux", "roxy"], &["cal", "boobie", "drequan", "raul", "brian"]];
+/// A second entry of a character that is in the roster already: the same model key, with its own
+/// id and name, so a lead can pick that character with something changed. (id, name, base id)
+/// `vicki_notat` is Vicki without her tattoos: `wears` leaves `VICKI_NO_TATTOO_PIECES` out of her
+/// look and of the outfits the game composes for her.
+pub const VARIANTS: [(&str, &str, &str); 1] = [("vicki_notat", "Vicki (no tattoos)", "vicki")];
+pub const OWN_KIND: [u8; LEADS] = [b'f', b'm'];
 /// The leads' own models (player_story000_00 and _01). Each lead is offered the other one, at
 /// the end of the main cast (asked for on 2026-12-07: "why can't Lucy be Jason and Jason Lucia"):
 /// in Lucia's list "jason" is Jason the character, in Jason's "lucia" is Lucia.
@@ -56,8 +61,15 @@ pub enum Group {
 /// The characters offered for a lead: the lead, the main cast, then all the others by group.
 pub fn roster(lead: usize) -> &'static [Character] {
     ROSTERS[lead].get_or_init(|| {
-        let all = crate::roster::ALL;
         let make = |c: &(&'static str, &'static str, u64, u8)| Character { id: c.0, name: c.1, key: c.2, kind: c.3 };
+        let all: Vec<(&'static str, &'static str, u64, u8)> = crate::roster::ALL
+            .iter()
+            .copied()
+            .chain(VARIANTS.iter().filter_map(|v| {
+                let base = crate::roster::ALL.iter().find(|c| c.0 == v.2)?;
+                Some((v.0, v.1, base.2, base.3))
+            }))
+            .collect();
         let mut list = vec![Character { id: ["lucia", "jason"][lead], name: ["Lucia (herself)", "Jason (himself)"][lead], key: 0, kind: 0 }];
         list.extend(TESTED[lead].iter().filter_map(|id| all.iter().find(|c| c.0 == *id)).map(make));
         list.push(Character { id: ["jason", "lucia"][lead], name: ["Jason", "Lucia"][lead], key: LEAD_KEYS[1 - lead], kind: OWN_KIND[1 - lead] });
@@ -229,6 +241,13 @@ static LOOK: [AtomicUsize; LEADS] = [AtomicUsize::new(0), AtomicUsize::new(0)];
 /// On unless the file says off: Lucia's 2 (the wardrobe's things go on, an outfit made for
 /// Lucia herself does not), Jason's 1.
 static WARDROBE: [AtomicU8; LEADS] = [AtomicU8::new(2), AtomicU8::new(1)];
+/// The id of the Vicki with her tattoos left out (the roster's variant entry).
+pub const VICKI_NO_TATTOO_ID: &str = "vicki_notat";
+/// Vicki's tattoo components in her look (found 2026-12-21 by stripping group by group in game:
+/// these two gone left her tattoos off and everything else — face, hair, clothes — in place).
+const VICKI_NO_TATTOO_PIECES: [u32; 2] = [0x9349_b1d7, 0x56c8_472f];
+/// The menu's language: 0 English, 1 Chinese (`language = en` or `zh`, or the menu's row).
+static LANGUAGE: AtomicU8 = AtomicU8::new(0);
 static RESTORE: AtomicBool = AtomicBool::new(false);
 /// "Swap places" (alpha 1.3): the character a lead plays as is shown as that lead wherever the
 /// game has them, so that no scene shows the same character twice (off unless the file or the
@@ -282,6 +301,33 @@ pub fn swap_places() -> bool {
     PLACES.load(Relaxed)
 }
 
+/// The menu's language: 0 English, 1 Chinese.
+pub fn language() -> u8 {
+    LANGUAGE.load(Relaxed)
+}
+
+/// Sets the menu's language (0 English, 1 Chinese) and writes the file.
+pub fn set_language(v: u8) {
+    let _held = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    LANGUAGE.store(v.min(1), Relaxed);
+    save();
+}
+
+/// A value the every-frame hook sees change when what is stripped for `lead` changes.
+pub fn strip_mask(lead: usize) -> u8 {
+    u8::from(!strip_pieces(lead).is_empty())
+}
+
+/// The components to leave out of `lead`'s look now: Vicki's tattoo pieces while the lead plays
+/// as the Vicki (no tattoos) entry; nothing otherwise.
+pub fn strip_pieces(lead: usize) -> Vec<u32> {
+    if character(lead).id == VICKI_NO_TATTOO_ID {
+        VICKI_NO_TATTOO_PIECES.to_vec()
+    } else {
+        Vec::new()
+    }
+}
+
 const HEAD: &str = "\
 ; The Protagonist Swap mod (standalone DLL). Read again while the game runs.
 ; F5 in the game opens the menu, where all of these are set; its changes are written here.
@@ -296,6 +342,8 @@ const HEAD: &str = "\
 ; menu_key: the key that opens and closes the menu (also set in the menu itself): F1 to F12, A to Z, 0 to 9, Numpad0 to Numpad9, Insert, Delete, Home, End, PageUp, PageDown, Pause, ScrollLock, Tab, or a Windows virtual-key code like 0x2D. F5 by default.
 ; lucia_recent, jason_recent: the characters last picked, kept by the mod for the picker.
 ; lucia_was_swapped, jason_was_swapped: kept by the mod (yes once that lead has played as someone else: only then is their own look given back).
+; Vicki has two entries in the picker: vicki (as the game has her, with her tattoos) and vicki_notat (Vicki (no tattoos): her two tattoo components left out of her look and of the outfits the game composes for her).
+; language: en (default) or zh: the menu's language.
 ";
 
 pub fn file() -> Option<PathBuf> {
@@ -305,7 +353,7 @@ pub fn file() -> Option<PathBuf> {
 fn text_now() -> String {
     let head: String = HEAD.lines().map(|l| format!("{l}\r\n")).collect();
     format!(
-        "{head}mod = {}\r\nlucia = {}\r\nlucia_look = {}\r\nwardrobe = {}\r\njason = {}\r\njason_look = {}\r\njason_wardrobe = {}\r\nswap_places = {}\r\nlucia_was_swapped = {}\r\njason_was_swapped = {}\r\nlucia_body = {}\r\njason_body = {}\r\nlucia_moves = {}\r\njason_moves = {}\r\nmenu_key = {}\r\nlend_extra = {}\r\nlucia_recent = {}\r\njason_recent = {}\r\n",
+        "{head}mod = {}\r\nlucia = {}\r\nlucia_look = {}\r\nwardrobe = {}\r\njason = {}\r\njason_look = {}\r\njason_wardrobe = {}\r\nswap_places = {}\r\nlucia_was_swapped = {}\r\njason_was_swapped = {}\r\nlucia_body = {}\r\njason_body = {}\r\nlucia_moves = {}\r\njason_moves = {}\r\nmenu_key = {}\r\nlend_extra = {}\r\nlucia_recent = {}\r\njason_recent = {}\r\nlanguage = {}\r\n",
         if restore() { "off" } else { "on" },
         character(0).id,
         look(0),
@@ -324,12 +372,13 @@ fn text_now() -> String {
         lend_extra_text(),
         recent_text(0),
         recent_text(1),
+        if language() == 1 { "zh" } else { "en" },
     )
 }
 
 fn summary() -> String {
     format!(
-        "settings: mod {}, Lucia as {} look {}, wardrobe {:?}, Jason as {} look {}, wardrobe {:?}, swap places {}",
+        "settings: mod {}, Lucia as {} look {}, wardrobe {:?}, Jason as {} look {}, wardrobe {:?}, swap places {}, language {}",
         if restore() { "OFF" } else { "ON" },
         character(0).name,
         look(0),
@@ -337,7 +386,8 @@ fn summary() -> String {
         character(1).name,
         look(1),
         wardrobe(1),
-        if swap_places() { "ON" } else { "OFF" }
+        if swap_places() { "ON" } else { "OFF" },
+        if language() == 1 { "zh" } else { "en" },
     )
 }
 
@@ -370,6 +420,13 @@ pub fn reload() -> Option<String> {
             ),
             "jason_wardrobe" => WARDROBE[1].store(if matches!(v.as_str(), "off" | "0") { 0 } else { 1 }, Relaxed),
             "swap_places" => PLACES.store(matches!(v.as_str(), "on" | "1"), Relaxed),
+            "language" => LANGUAGE.store(
+                match v.as_str() {
+                    "zh" | "zh-cn" | "zh_cn" | "cn" | "chinese" | "中文" | "1" => 1,
+                    _ => 0,
+                },
+                Relaxed,
+            ),
             "lucia_body" => BODY[0].store(v == "theirs", Relaxed),
             "jason_body" => BODY[1].store(v == "theirs", Relaxed),
             "lend_extra" => {
@@ -509,5 +566,42 @@ fn save() {
     let tmp = path.with_extension("ini.new");
     if std::fs::write(&tmp, text_now()).is_ok() {
         let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vicki_and_no_tattoo_vicki_are_separate_main_cast_entries() {
+        let list = roster(0);
+        let find = |id: &str| list.iter().position(|c| c.id == id).unwrap_or_else(|| panic!("{id} in the roster"));
+        let (vicki, notat) = (find("vicki"), find("vicki_notat"));
+        // Both in the main cast group, next to each other, the same model key, the no-tattoo one last.
+        assert_eq!(group(0, vicki), Group::Main);
+        assert_eq!(group(0, notat), Group::Main);
+        assert_eq!(notat, vicki + 1);
+        assert_eq!(list[vicki].key, list[notat].key);
+        assert_eq!(list.iter().filter(|c| c.id == "vicki_notat").count(), 1);
+        // The plain Vicki keeps her tattoos; only the no-tattoo entry strips them.
+        set_character(0, vicki);
+        assert!(strip_pieces(0).is_empty());
+        assert_eq!(strip_mask(0), 0);
+        set_character(0, notat);
+        assert_eq!(strip_pieces(0), vec![0x9349_b1d7, 0x56c8_472f]);
+        assert_eq!(strip_mask(0), 1);
+        set_character(0, 0);
+        assert!(strip_pieces(0).is_empty());
+    }
+
+    #[test]
+    fn language_round_trips() {
+        let before = language();
+        set_language(1);
+        assert_eq!(language(), 1);
+        set_language(0);
+        assert_eq!(language(), 0);
+        set_language(before);
     }
 }

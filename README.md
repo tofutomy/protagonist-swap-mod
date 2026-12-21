@@ -1,5 +1,13 @@
 # Protagonist Swap Mod — Alpha 2.3
 
+> **This branch (`vicki-no-tattoo-zh`) adds, on top of upstream Alpha 2.3:**
+>
+> - **PR #36 fixes** (by Infinitybad, still unmerged upstream): the game's wardrobe, barber and shop outfits are re-based onto the character's body instead of being dropped by the two-thirds body guard (safehouse wardrobe changes, story and pre-load outfits, mission overlays, shared-body characters such as Andrea), plus Andy's picker group.
+> - **Two Vicki entries in the picker**, both under the main cast: **Vicki** (as the game has her, with her tattoos) and **Vicki (no tattoos)** (id `vicki_notat`): her two tattoo components (`9349b1d7`, `56c8472f`) are left out of her look and of the outfits the game composes for her, while the wardrobe, shops, barber and hair keep working.
+> - **Menu language: English / 中文** — a **Language** row on the F5 main screen (`language = en|zh` in `protagonist-swap.ini`).
+>
+> The prebuilt DLLs in `for-CNF`, `for-Darner` and `for-VODKA` are built from this branch.
+
 Play the game with **any story character in place of Lucia or Jason**: their own face, body, hair and outfits, with the protagonist's moves, phone, missions and cutscenes unchanged.
 
 **New: their own body.** Set **Body** to the character's own in F5 and they play on their own skeleton, at their own height and build, while the game still treats them as Lucia or Jason: the voice, fighting, health, stamina and focus carry over.

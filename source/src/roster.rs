@@ -19,7 +19,7 @@ pub const ALL: &[(&str, &str, u64, u8)] = &[
     ("andres_deleon", "Andrés", 0x8a7a_70e9_6c6f_56a8, b'm'),
     ("hollow_earther", "Andrew", 0x1766_0b20_7fce_35ba, b'm'),
     ("andrew_node", "Andrew Node", 0x479c_8a2e_accf_ea5b, b'm'),
-    ("andy", "Andy", 0xf2e1_4bd4_fceb_b54f, b'm'),
+    ("andy", "Andy", 0xf2e1_4bd4_fceb_b54f, b'f'),
     ("annabelle", "Annabelle", 0x0870_a89d_fbaa_8de1, b'f'),
     ("arnold_rubio", "Arnold Rubio", 0xff74_081f_cec5_d72f, b'm'),
     ("artim", "Artim", 0x3e0f_b176_76e5_6192, b'm'),
