@@ -597,6 +597,9 @@ impl Lead {
         if let Ok(mut rb) = self.rebased.lock() {
             rb.invalidate();
         }
+        // The hash the character's looks are filed under: put_on and the worn check compare
+        // against it (dropped by the PR #36 patch; without it put_on said "has no look 0").
+        self.filed.store(filed as usize, Relaxed);
         self.looks.store(count, Relaxed);
         // `loaded` is left as it is: the files are asked for again when the lead's ped is
         // built this session, as the built-in mod and alpha 4.0 did.
