@@ -58,7 +58,7 @@ use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcess, GetCurrentProcessId};
 
 
-const VERSION: &str = "2.5 + zh + vicki no-tattoo + next";
+const VERSION: &str = "2.5 + zh + vicki no-tattoo + next (strip fixes)";
 
 /// The hosts the built-in voice starts on. The installer (install.ps1) looks for this exact text
 /// in the DLL's bytes before it installs on a host other than VODKA; it is written into the

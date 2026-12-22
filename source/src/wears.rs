@@ -18,7 +18,7 @@
 //! nothing is done when he wears no character.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering::Relaxed};
 
 use crate::hook::{self, Patch, Regs};
 use crate::mem;
@@ -146,6 +146,19 @@ impl RebasedCache {
         self.output_header = None;
     }
 }
+
+/// What `strip_look` did: the stripped look, that the look has no strip components, or that the
+/// look's pieces could not be read (a load: its files are not in yet; try again after a moment).
+enum Striped {
+    Made([u8; 16]),
+    NotNeeded,
+    Unreadable,
+}
+
+/// Frames between two tries of the stripped look for a lead whose strip failed at a load (the
+/// look's pieces were not readable yet), and how many tries in all.
+const STRIP_RETRY: usize = 240;
+const STRIP_TRIES: u8 = 8;
 /// The pieces of the looks read this session, by look id and filed hash. Emptied when a
 /// session starts.
 static PIECES_SEEN: Mutex<Vec<((u32, u32), Option<Pieces>)>> = Mutex::new(Vec::new());
@@ -212,6 +225,10 @@ pub struct Lead {
     strip_stale: AtomicBool,
     strip_files: AtomicUsize,
     strip_worn: AtomicBool,
+    /// Frames until the stripped look is tried again (it failed at a load: pieces unreadable),
+    /// and how many tries it has had.
+    strip_retry: AtomicUsize,
+    strip_tries: AtomicU8,
     /// The composer cache for the stripped look of a composed game outfit (see [`RebasedCache`]).
     rebased: Mutex<RebasedCache>,
     /// What the every-frame hook last acted on: the character's key, the look, whether off
@@ -250,6 +267,8 @@ impl Lead {
             strip_stale: AtomicBool::new(false),
             strip_files: AtomicUsize::new(0),
             strip_worn: AtomicBool::new(false),
+            strip_retry: AtomicUsize::new(0),
+            strip_tries: AtomicU8::new(0),
             rebased: Mutex::new(RebasedCache::new()),
             seen: Mutex::new(None),
         }
@@ -433,12 +452,13 @@ impl Lead {
         let asked = settings::look(self.index).min(count - 1 + extra_looks(self.index));
         let skin = if asked == count { self.base_skin(other.number, count, filed) } else { None };
         let index = if skin.is_some() { count } else { asked.min(count - 1) };
+        let mut strip_unreadable = false;
         let (new, stripped) = match skin {
             Some(made) => (made, false),
             None => {
                 let base = look_of(other.number, index).0;
                 match self.strip_look(base) {
-                    Some(made) => {
+                    Striped::Made(made) => {
                         // The look whose files are asked for is the character's own (before the strip).
                         let files = match self.strip_files.load(Relaxed) {
                             0 => {
@@ -452,7 +472,11 @@ impl Lead {
                         unsafe { std::ptr::copy_nonoverlapping(base.as_ptr(), files as *mut u8, 12) };
                         (made, true)
                     }
-                    None => (base, false),
+                    Striped::NotNeeded => (base, false),
+                    Striped::Unreadable => {
+                        strip_unreadable = true;
+                        (base, false)
+                    }
                 }
             }
         };
@@ -468,6 +492,7 @@ impl Lead {
         unsafe { std::ptr::copy_nonoverlapping(new.as_ptr(), look as *mut u8, 12) };
         self.skin_worn.store(skin.is_some(), Relaxed);
         self.strip_worn.store(stripped, Relaxed);
+        self.note_strip_result(stripped, strip_unreadable);
         if skin.is_none() {
             if stripped {
                 ask_files(self.number.load(Relaxed) as u32, self.strip_files.load(Relaxed));
@@ -535,6 +560,7 @@ impl Lead {
         let asked = settings::look(self.index).min(count - 1 + extra_looks(self.index));
         let skin = if asked == count { self.base_skin(other.number, count, self.filed.load(Relaxed) as u32) } else { None };
         let index = if skin.is_some() { count } else { asked.min(count - 1) };
+        let mut strip_unreadable = false;
         let (new, stripped) = match skin {
             Some(made) => (made, false),
             None => {
@@ -544,7 +570,7 @@ impl Lead {
                     return false;
                 }
                 match self.strip_look(base) {
-                    Some(made) => {
+                    Striped::Made(made) => {
                         let files = match self.strip_files.load(Relaxed) {
                             0 => {
                                 let fresh: &'static mut [u8; 16] = Box::leak(Box::new([0u8; 16]));
@@ -557,7 +583,11 @@ impl Lead {
                         unsafe { std::ptr::copy_nonoverlapping(base.as_ptr(), files as *mut u8, 12) };
                         (made, true)
                     }
-                    None => (base, false),
+                    Striped::NotNeeded => (base, false),
+                    Striped::Unreadable => {
+                        strip_unreadable = true;
+                        (base, false)
+                    }
                 }
             }
         };
@@ -566,6 +596,7 @@ impl Lead {
         unsafe { std::ptr::copy_nonoverlapping(new.as_ptr(), look as *mut u8, 12) };
         self.skin_worn.store(skin.is_some(), Relaxed);
         self.strip_worn.store(stripped, Relaxed);
+        self.note_strip_result(stripped, strip_unreadable);
         if skin.is_none() {
             if stripped {
                 ask_files(self.number.load(Relaxed) as u32, self.strip_files.load(Relaxed));
@@ -684,22 +715,38 @@ impl Lead {
         Some(out.0)
     }
 
+    /// After a look was taken: when the strip could not be done because the look's pieces were
+    /// unreadable (a load: its files are not in yet), try again in a moment; a strip done, or
+    /// one not wanted, stops the tries.
+    fn note_strip_result(&self, stripped: bool, unreadable: bool) {
+        if stripped || !unreadable {
+            self.strip_retry.store(0, Relaxed);
+            self.strip_tries.store(0, Relaxed);
+        } else if self.strip_tries.fetch_add(1, Relaxed) < STRIP_TRIES {
+            self.strip_retry.store(STRIP_RETRY, Relaxed);
+        } else {
+            self.strip_retry.store(0, Relaxed);
+        }
+    }
+
     /// Vicki (no tattoos): the look `base` with the strip components left out
     /// (`settings::strip_pieces`), put together by the game's composer in a state of ours (the
     /// way `base_skin` does it). `None`: no strip component is in this look, or it could not be
     /// made now.
-    fn strip_look(&self, base: [u8; 16]) -> Option<[u8; 16]> {
+    fn strip_look(&self, base: [u8; 16]) -> Striped {
         let strip = settings::strip_pieces(self.index);
         if strip.is_empty() {
-            return None;
+            return Striped::NotNeeded;
         }
-        let whole = look_pieces(base.as_ptr() as u64).filter(|p| !p.is_empty())?;
+        let Some(whole) = look_pieces(base.as_ptr() as u64).filter(|p| !p.is_empty()) else {
+            return Striped::Unreadable;
+        };
         if !whole.iter().any(|(c, _)| strip.contains(c)) {
-            return None;
+            return Striped::NotNeeded;
         }
         let pieces: Pieces = whole.iter().copied().filter(|(c, _)| !strip.contains(c)).collect();
         if pieces.is_empty() {
-            return None;
+            return Striped::Unreadable;
         }
         let filed = mem::u32(base.as_ptr() as usize + 4).unwrap_or(0);
         let c = composer();
@@ -752,12 +799,12 @@ impl Lead {
             if made { format!("the look made is {:02x?}", &out.0[..12]) } else { "no look came of it".to_string() }
         ));
         if !made {
-            return None;
+            return Striped::Unreadable;
         }
         if let Ok(mut held) = self.wearing_pieces.lock() {
             *held = pieces;
         }
-        Some(out.0)
+        Striped::Made(out.0)
     }
 
     /// Composes `pieces` into a cached composed look (`kind 3`) via `composer()`: for a game
@@ -2431,6 +2478,16 @@ unsafe extern "C" fn tick(_regs: *mut Regs) {
                 lead.skin_retry.store(0, Relaxed);
             }
         }
+        // Vicki (no tattoos): the look taken at a load before its pieces could be read (the
+        // files were not in yet): the stripped look is asked for again every tenth frame for a
+        // moment, as the base skin is.
+        let left = lead.strip_retry.load(Relaxed);
+        if left > 0 {
+            lead.strip_retry.store(left - 1, Relaxed);
+            if left % 10 == 0 && !settings::strip_pieces(lead.index).is_empty() && lead.wearing() {
+                lead.put_on();
+            }
+        }
         let key = settings::character(lead.index).key;
         let now = (key, settings::look(lead.index), settings::restore() || key == 0, settings::strip_mask(lead.index));
         let before = {
@@ -2479,6 +2536,7 @@ unsafe extern "C" fn tick(_regs: *mut Regs) {
             say(format_args!("{} wears: no-tattoo strip {} -> {}: putting on {who}, look {}", lead.name, before.3, now.3, now.1));
             if lead.wearing() {
                 lead.put_on();
+                lead.restrip_registry();
             }
         }
     }
@@ -2737,6 +2795,8 @@ impl Lead {
             self.skin_stale.store(true, Relaxed);
             // Vicki (no tattoos): the composer's state went too, and the rebased cache is stale.
             self.strip_stale.store(true, Relaxed);
+            self.strip_retry.store(0, Relaxed);
+            self.strip_tries.store(0, Relaxed);
             if let Ok(mut rb) = self.rebased.lock() {
                 rb.stale = true;
                 rb.invalidate();
@@ -2778,6 +2838,45 @@ impl Lead {
             return if own == 0 { Vec::new() } else { look_pieces(own).unwrap_or_default() };
         }
         self.wearing_pieces.lock().map(|p| p.clone()).unwrap_or_default()
+    }
+
+    /// Vicki (no tattoos): the switch between her two entries in the picker (with and without her
+    /// tattoos) keeps the character key, so `switched` does not run; store the newly picked
+    /// look's body into BASE and its clothes into the current outfit like `switched` does for a
+    /// character change. Else the registry keeps the body of the other Vicki entry (after the
+    /// no-tattoo one, the plain Vicki showed without her tattoos).
+    fn restrip_registry(&self) {
+        use crate::profile::{self, BASE_NAME};
+        use crate::registry;
+        if !settings::instant().stores() {
+            return;
+        }
+        let id = registry::LEAD_IDS[self.index];
+        if local_player() == 0 || registry::record(id).is_none() {
+            return;
+        }
+        let Some((current, _)) = registry::slots(id) else { return };
+        let picked = self.picked_pieces(settings::character(self.index).key);
+        if picked.is_empty() {
+            return;
+        }
+        let result = |r: Result<(), &'static str>| match r {
+            Ok(()) => "stored=ok".to_string(),
+            Err(e) => format!("stored=NO ({e})"),
+        };
+        let split = profile::split(&picked, registry::body_flag);
+        let cur = current[0];
+        let parts = if split.usable() {
+            let r = registry::store(id, BASE_NAME, &split.body);
+            let b = format!("BASE body={} {}", split.body.len(), result(r));
+            let r = registry::store(id, cur, &split.clothes);
+            format!("{b} | current {cur:08x} clothes={} {}", split.clothes.len(), result(r))
+        } else {
+            let r = registry::store(id, BASE_NAME, &picked);
+            format!("BASE whole look={} {} (fallback) | current {cur:08x} left alone", picked.len(), result(r))
+        };
+        registry::tell_base(id);
+        say(format_args!("instant: {} (strip change): {parts}", self.name));
     }
 
     /// Alpha 2.4 test: the lead has just been switched from `from` to `to` (character keys, 0 the
