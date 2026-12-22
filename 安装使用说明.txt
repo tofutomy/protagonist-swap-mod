@@ -1,0 +1,91 @@
+﻿Protagonist Swap 2.5 — 中文菜单 + Vicki（无纹身）+ 下一个模型
+（分支 vicki-no-tattoo-zh / Release v2.5-zh-vicki-notat）
+================================================================
+
+一、这是什么
+------------
+Protagonist Swap Mod 的修改版：让 Lucia / Jason 以外貌扮演游戏里的任意剧情角色。
+本改版基于上游 2.5（私有版），额外加了：
+
+  * Vicki 有两个条目：Vicki（原样，带纹身） 和 Vicki (no tattoos)（去掉她的两个纹身部件，
+    衣服、发型、妆容、衣柜/商店/理发店都照常可用）
+  * 中文菜单（可在 F5 菜单里切回 English）
+  * 每个角色卡片下的「下一个模型」按钮：鼠标点击或 Enter / → 切到列表里的下一个模型
+  * 默认关闭了上游 2.5 的「即时衣柜」「每角色服装档」两个实验功能（见第六节）
+
+仅适配 Xbox 版游戏 1.0.2.1；不含任何游戏文件。
+
+二、安装
+--------
+  1. 关闭游戏。
+  2. 把 protagonist-swap.dll 放到 VODKA 的 mods 文件夹（vodka.exe 旁边的 mods\）。
+     * 如果旧的 protagonist-swap.dll 已存在，直接覆盖即可。
+  3. 启动游戏并读档。
+
+卸载：删掉 protagonist-swap.dll（或换回原来的 DLL）即可。
+
+三、使用（F5 菜单）
+-------------------
+按 F5 打开/关闭菜单（手柄：RB + 方向键右）。默认中文，菜单可左右键改动，说明在底部。
+行项目（每个角色卡片）：Lucia 扮演 / 下一个模型 / 服装 / 衣柜 / 格斗 / 下一个模型…
+通用卡片：互换身份 / 模组 / 菜单键 / 角色自己的骨骼 / 语言。
+
+  * 扮演：左右键在主角色间切换；按 Enter 打开带图片的列表（可搜索）。
+    选 Vicki 是原样，选 Vicki (no tattoos) 是无纹身版。
+  * 服装：该角色自带的原版服装（左右切换）。
+  * 衣柜：On = 游戏里的衣柜、服装店、理发店、防弹衣对新角色生效；Off = 保持服装行选的 look。
+  * 下一个模型：快速切到列表里的下一个角色（循环）。
+  * 语言：English / 中文。
+
+四、配置文件 protagonist-swap.ini
+--------------------------------
+在 DLL 旁边，首次启动自动生成；菜单改动会写回，也可以手动改，改完 1 秒内生效，不用重启。
+
+  mod = on / off           模组总开关
+  lucia = vicki_notat       Lucia 扮演谁（vicki_notat = Vicki 无纹身；vicki = 原样 Vicki；
+                            lucia = 她自己；名字可在 F5 列表里看）
+  lucia_look = 0            那一角色的第几套 look（0 起）
+  wardrobe = on / off       衣柜开关（同菜单的「衣柜」）
+  jason = jason             Jason 同理
+  language = zh / en        菜单语言
+  vicki_voice = on / off    Vicki 语音开关（需要语音包，见第七节）
+  instant_wardrobe = off   【建议保持 off】上游 2.5 的即时衣柜（TEST）
+  wardrobe_profiles = off  【建议保持 off】上游 2.5 的每角色服装档（TEST）
+
+五、常见问题
+------------
+  * 切角色后发型/化妆/衣服变回默认，或读档变「透明人」：
+    这是上游 2.5 的 instant_wardrobe / wardrobe_profiles 造成的（它们默认已被本版关掉）。
+    如果手动打开过，请改回：
+        instant_wardrobe = off
+        wardrobe_profiles = off
+    已经存坏的档（透明人）别再读，去 Load Game 读更早的干净存档。
+
+  * 读档后纹身还在/无纹身不生效：等一两秒，mod 会自动重试补上；
+    仍不行看日志 protagonist-swap.log 里有没有 "no-tattoo strip: look has 35 pieces, 2 left out, 33 put together"。
+
+  * 换回 Lucia 本人 / Jason 本人：在 F5 里把「扮演」切回 Lucia (herself) / Jason (himself)。
+
+  * 日志：DLL 旁边的 protagonist-swap.log，出问题时把它最后几十行发给作者。
+
+六、关于两个实验功能（默认关闭）
+--------------------------------
+  instant_wardrobe  上游 2.5 的 TEST 功能：F5 切换角色时立即改写游戏的服装注册表，
+                    让衣柜/商店/防弹衣不用存档读档就对“新角色”生效。
+                    副作用：每次切角色都会把新角色的默认 look 写进游戏状态，
+                    导致发型/化妆/衣服变回默认、存档内容被写坏。
+  wardrobe_profiles 上游 2.5 的 TEST 功能：每个角色一份衣服/发型/已存搭配的记录
+                    （protagonist-swap-wardrobe 文件夹）。capture=只记录；on=切回来时还原。
+                    两个 Vicki 条目共用 lucia-vicki.txt，且还原逻辑不稳定。
+  本版把两者默认都设成 off（恢复 2.5 之前的行为：切角色只改 mod 自己的 look，
+  不动游戏服装注册表/存档，发型衣服不丢）。想再试可在 ini 里手动设回 on。
+
+七、关于 Vicki 语音
+-------------------
+本 DLL 未内嵌语音包（vicki-voice.pack）。菜单里的「Vicki 语音」项会出现，但没有语音包时不生效。
+需要语音的话，把上游 release 里的 vicki-voice.pack 放到本 DLL 旁边即可。
+
+八、版本
+--------
+日志首行显示：Protagonist Swap 2.5 + zh + vicki no-tattoo + next (strip fixes, safe defaults)
+源码分支：https://github.com/tofutomy/protagonist-swap-mod/tree/vicki-no-tattoo-zh
