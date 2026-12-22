@@ -262,10 +262,13 @@ pub enum Profiles {
     On,
 }
 
-static INSTANT: AtomicU8 = AtomicU8::new(3);
-/// Capture by default until giving profiles back has been run in the game (review of test 1:
-/// `on` empties the lead's saved outfits at a switch).
-static PROFILES: AtomicU8 = AtomicU8::new(1);
+// This fork (vicki-no-tattoo-zh): off by default. Upstream 2.5 had it on; the instant
+// wardrobe overwrote the game's outfit registry at every switch (and clashed with the two
+// Vicki entries and the no-tattoo strip: lost hair and clothes, bodiless outfits).
+static INSTANT: AtomicU8 = AtomicU8::new(0);
+// This fork: off by default (upstream 2.5: capture). Profiles are filed under the model key
+// (both Vicki entries share lucia-vicki.txt) and the give-back is still an upstream TEST.
+static PROFILES: AtomicU8 = AtomicU8::new(0);
 /// After a profile is given back: 0 the player is dressed in the look again (as the plan had it),
 /// 1 the game dresses the lead from its own registry (`0x27718b0`, head-gear byte 0), the
 /// default: with the look, the scripts' repeated STORE of the ped's outfit would write the look
@@ -484,8 +487,8 @@ const HEAD: &str = "\
 ; characters_own_body: off, or on (VERY EXPERIMENTAL: Lucia and Jason are built from the character's own model; the wardrobe and swap places are not used, and scenes with the partner may break; shows after a load).
 ; lucia_recent, jason_recent: the characters last picked, kept by the mod for the picker.
 ; lucia_was_swapped, jason_was_swapped: kept by the mod (yes once that lead has played as someone else: only then is their own look given back).
-; instant_wardrobe: on (default), store, reset or off: what the mod does right after a switch in the menu so the wardrobe, shops and body armour work without a save and load (TEST; a word it does not know counts as off).
-; wardrobe_profiles: capture (default), on or off: each character keeps their own clothes, hair and saved outfits, in the folder protagonist-swap-wardrobe beside the mod (TEST; capture only writes the files; on also gives them back, but only those kept in this session or at the start of this very save; a word it does not know counts as off).
+; instant_wardrobe: off (default here), store, reset or on: what the mod does to the game's outfit registry right after a switch in the menu so the wardrobe, shops and body armour work without a save and load (upstream TEST; on rewrites the registry at every switch and can lose the outfit, hair and makeup; a word it does not know counts as off).
+; wardrobe_profiles: off (default here), capture or on: each character keeps their own clothes, hair and saved outfits, in the folder protagonist-swap-wardrobe beside the mod (upstream TEST; capture writes the files only, on also gives them back; both Vicki entries share lucia-vicki.txt; a word it does not know counts as off).
 ; profile_dress: registry (default) or look: how the lead is dressed after a profile is given back (TEST).
 ; vicki_notat (Vicki (no tattoos)): the second Vicki entry in the picker — her two tattoo components stay out of her look and of the outfits the game composes for her.
 ; language: en (default) or zh: the menu's language.
