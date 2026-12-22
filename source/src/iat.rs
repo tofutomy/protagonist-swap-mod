@@ -18,7 +18,7 @@ static REAL_RAW: AtomicUsize = AtomicUsize::new(0);
 /// name is typed into its search, so every key is the menu's then (or typing "w" would walk).
 fn menu_key(vk: i32) -> bool {
     // Arrows, Enter, the menu key (F5 unless the settings say otherwise), and the left mouse
-    // button (the menu's "Next model" button is clicked with it).
+    // button (the menu's "Next model" button is clicked with it while the menu is open).
     crate::ui::picking() || crate::ui::capturing() || matches!(vk, 0x25..=0x28 | 0x0D) || (crate::ui::is_open() && vk == 0x01) || vk == i32::from(crate::settings::menu_key())
 }
 
